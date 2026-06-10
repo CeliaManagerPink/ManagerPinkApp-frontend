@@ -1,6 +1,6 @@
 import { useState, useEffect, createContext, useContext } from "react";
 
-const API_URL = "http://localhost:3001";
+const API_URL = "https://managerpinkapp-production.up.railway.app";
 
 const api = {
   headers: () => ({ "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token") || ""}` }),
