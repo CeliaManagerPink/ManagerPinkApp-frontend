@@ -184,241 +184,233 @@ function Badge({ status, estoque, minimo }) {
   const [cls, label] = map[status] || ["badge-blue", status];
   return <span className={`badge ${cls}`}>{label}</span>;
 }
-
 // ============================================================
-// GLAMOUR MANAGER — Importação de Nota Fiscal (NF-e) Mary Kay
-// Arquivo: backend/routes/importar_nfe.js
-// Versão 2.0 — usa pdf-parse (sem dependência do pdftotext)
+// COMPONENTE: ImportarNFe
+// Adicionar no App.js junto com o ImportarPlanilha existente
 // ============================================================
 
-const express  = require('express');
-const router   = express.Router();
-const multer   = require('multer');
-const XLSX     = require('xlsx');
-const { Pool } = require('pg');
-const jwt      = require('jsonwebtoken');
-const pdfParse = require('pdf-parse');
+function ImportarNFe({ onToast, onClose, onSuccess }) {
+  const [arquivo, setArquivo]     = useState(null);
+  const [loading, setLoading]     = useState(false);
+  const [preview, setPreview]     = useState(null);   // dados antes de confirmar
+  const [resultado, setResultado] = useState(null);   // após confirmação
 
-const db = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+  const handleArquivo = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      onToast('Use apenas arquivos PDF da NF-e', 'error');
+      return;
+    }
+    setArquivo(file);
+    setPreview(null);
+    setResultado(null);
+  };
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
-});
-
-const autenticar = (req, res, next) => {
-  const token = req.headers.authorization?.split(' ')[1];
-  if (!token) return res.status(401).json({ erro: 'Token necessário' });
-  try { req.usuario = jwt.verify(token, process.env.JWT_SECRET); next(); }
-  catch { res.status(401).json({ erro: 'Token inválido' }); }
-};
-
-// ============================================================
-// PARSER DA NF-e MARY KAY
-// ============================================================
-function parsearNFe(texto) {
-  const linhas = texto.split('\n');
-  const produtos = [];
-  const meta = {};
-
-  const matchNF = texto.match(/N[°º]\s*(\d{5,})/);
-  if (matchNF) meta.numero_nf = matchNF[1];
-
-  const matchData = texto.match(/(\d{2}\/\d{2}\/\d{4})/);
-  if (matchData) meta.data_emissao = matchData[1];
-
-  if (texto.includes('MARY KAY')) meta.fornecedor = 'Mary Kay do Brasil Ltda';
-
-  // Regex para linha de produto NF-e Mary Kay
-  const regexProduto = /(\d{8})\s+(.+?)\s+\d{8}\s+\d{3}\s+\d{4}\s+UN\s+([\d,]+)\s+([\d.]+,\d{2,4})/;
-
-  for (let i = 0; i < linhas.length; i++) {
-    const linha = linhas[i].trim();
-    const match = linha.match(regexProduto);
-
-    if (match) {
-      const codigo    = match[1];
-      let descricao   = match[2].trim();
-      const qtde      = parseFloat(match[3].replace(',', '.'));
-      const preco_str = match[4].replace(/\./g, '').replace(',', '.');
-      const preco_custo = parseFloat(preco_str);
-
-      // Verificar próxima linha para descrição continuada
-      if (i + 1 < linhas.length) {
-        const proxLinha = linhas[i + 1].trim();
-        if (proxLinha && !/^\d{8}/.test(proxLinha) &&
-            /^[A-Z/\s\d().-]+$/.test(proxLinha) &&
-            proxLinha.length < 50 &&
-            !proxLinha.includes('COD.PROD') &&
-            !proxLinha.includes('DESCRIÇÃO')) {
-          descricao += ' ' + proxLinha;
-        }
-      }
-
-      const ehAmostra = linha.includes('010 6910') ||
-                        descricao.includes('AMOSTRA') ||
-                        descricao.includes('THE LOOK');
-
-      produtos.push({
-        codigo_marykay: codigo,
-        nome:           formatarNome(descricao),
-        nome_original:  descricao,
-        categoria:      categorizar(descricao),
-        marca:          'Mary Kay',
-        preco_custo:    isNaN(preco_custo) ? 0 : preco_custo,
-        quantidade:     isNaN(qtde) ? 0 : Math.round(qtde),
-        eh_amostra:     ehAmostra,
-        preco_venda_sugerido: calcularPrecoVenda(preco_custo),
+  // PASSO 1: Fazer preview (ler o PDF sem salvar)
+  const fazerPreview = async () => {
+    if (!arquivo) return onToast('Selecione o PDF da NF-e', 'error');
+    setLoading(true);
+    const formData = new FormData();
+    formData.append('arquivo', arquivo);
+    formData.append('confirmar', 'false');
+    try {
+      const res = await fetch(`${API_URL}/importar/nfe`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: formData,
       });
+      const data = await res.json();
+      setLoading(false);
+      if (data.erro) return onToast(data.erro, 'error');
+      setPreview(data);
+    } catch {
+      setLoading(false);
+      onToast('Erro ao ler o PDF', 'error');
     }
-  }
+  };
 
-  return { meta, produtos };
+  // PASSO 2: Confirmar importação
+  const confirmarImportacao = async () => {
+    setLoading(true);
+    const formData = new FormData();
+    formData.append('arquivo', arquivo);
+    formData.append('confirmar', 'true');
+    formData.append('estoque_minimo', '3');
+    try {
+      const res = await fetch(`${API_URL}/importar/nfe`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: formData,
+      });
+      const data = await res.json();
+      setLoading(false);
+      if (data.erro) return onToast(data.erro, 'error');
+      setResultado(data);
+      setPreview(null);
+      if (data.importados > 0 || data.atualizados > 0) onSuccess?.();
+    } catch {
+      setLoading(false);
+      onToast('Erro ao importar', 'error');
+    }
+  };
+
+  const catCores = {
+    'Maquiagem':   '#e8627a',
+    'Skin Care':   '#56ccf2',
+    'Perfumaria':  '#d4a96a',
+    'Cabelo':      '#6fcf97',
+    'Corpo':       '#bb6bd9',
+    'Acessórios':  '#f2994a',
+    'Outros':      '#6a4f4f',
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{ width: 620, maxHeight: '90vh' }} onClick={e => e.stopPropagation()}>
+        <button className="modal-close" onClick={onClose}>×</button>
+        <div className="modal-title">📄 Importar Nota Fiscal Mary Kay</div>
+
+        {/* PASSO 1: Selecionar arquivo */}
+        {!preview && !resultado && (
+          <>
+            <div style={{ background: 'rgba(212,169,106,0.08)', border: '1px solid rgba(212,169,106,0.2)', borderRadius: 10, padding: '12px 16px', marginBottom: 16, fontSize: 12.5, color: 'var(--gold)', lineHeight: 1.6 }}>
+              <strong>📋 Como usar:</strong> Salve o PDF da NF-e que você recebe da Mary Kay e importe aqui. O sistema vai ler os produtos automaticamente, atualizar o estoque e registrar o preço de custo.
+            </div>
+
+            <label style={{ cursor: 'pointer', display: 'block' }}>
+              <div style={{ border: `2px dashed ${arquivo ? 'var(--rose)' : 'var(--border)'}`, borderRadius: 10, padding: '28px 20px', textAlign: 'center', background: arquivo ? 'rgba(232,98,122,0.05)' : 'var(--surface)', marginBottom: 14, transition: 'all .2s' }}>
+                <div style={{ fontSize: 40, marginBottom: 8 }}>📄</div>
+                <div style={{ color: 'var(--text)', fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
+                  {arquivo ? arquivo.name : 'Clique para selecionar o PDF da NF-e'}
+                </div>
+                <div style={{ color: 'var(--dim)', fontSize: 12 }}>Apenas PDF · DANFE / NF-e Mary Kay</div>
+              </div>
+              <input type="file" accept=".pdf" onChange={handleArquivo} style={{ display: 'none' }} />
+            </label>
+
+            {arquivo && (
+              <div style={{ background: 'rgba(232,98,122,0.1)', border: '1px solid rgba(232,98,122,0.2)', borderRadius: 8, padding: '9px 13px', fontSize: 13, color: 'var(--rose-l)', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>✓</span><span>{arquivo.name} ({(arquivo.size / 1024).toFixed(0)}KB)</span>
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+              <button className="btn btn-primary" onClick={fazerPreview} disabled={loading || !arquivo}>
+                {loading ? '⏳ Lendo NF-e...' : '🔍 Ler Nota Fiscal'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* PASSO 2: Preview dos produtos */}
+        {preview && !resultado && (
+          <>
+            {/* Dados da NF */}
+            <div style={{ background: 'var(--surface)', borderRadius: 10, padding: '12px 16px', marginBottom: 16, display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+              {[
+                { label: 'NF-e Nº', val: preview.meta?.numero_nf || '—' },
+                { label: 'Data', val: preview.meta?.data_emissao || '—' },
+                { label: 'Fornecedor', val: preview.meta?.fornecedor || 'Mary Kay' },
+                { label: 'Produtos lidos', val: `${preview.total}` },
+              ].map((i, idx) => (
+                <div key={idx}>
+                  <div style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 2 }}>{i.label}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{i.val}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Lista de produtos */}
+            <div style={{ maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10, marginBottom: 14 }}>
+              {preview.produtos.map((p, i) => (
+                <div key={i} style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '9px 14px',
+                  borderBottom: i < preview.produtos.length - 1 ? '1px solid rgba(61,42,42,0.4)' : 'none',
+                  background: p.eh_amostra ? 'rgba(106,79,79,0.1)' : 'transparent',
+                  opacity: p.eh_amostra ? 0.6 : 1,
+                }}>
+                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: catCores[p.categoria] || '#6a4f4f', flexShrink: 0 }} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {p.nome}
+                      {p.eh_amostra && <span style={{ fontSize: 10, color: 'var(--dim)', marginLeft: 6 }}>(amostra — será ignorada)</span>}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--dim)', marginTop: 1 }}>
+                      {p.codigo_marykay} · {p.categoria}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
+                      Custo: <span style={{ color: 'var(--text)' }}>R$ {p.preco_custo.toFixed(2)}</span>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--green)' }}>
+                      Sugerido: R$ {p.preco_venda_sugerido.toFixed(2)} · {p.quantidade} un
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 11, color: 'var(--dim)', marginBottom: 12, padding: '8px 12px', background: 'var(--surface)', borderRadius: 8 }}>
+              💡 <strong style={{ color: 'var(--gold)' }}>Produtos novos</strong> serão cadastrados com o preço de venda sugerido (2.2x o custo).
+              <strong style={{ color: 'var(--blue)' }}> Produtos já cadastrados</strong> terão o estoque somado e o custo atualizado.
+              Amostras e brindes são ignorados automaticamente.
+            </div>
+
+            <div className="modal-actions">
+              <button className="btn btn-ghost" onClick={() => setPreview(null)}>← Voltar</button>
+              <button className="btn btn-primary" onClick={confirmarImportacao} disabled={loading}>
+                {loading ? '⏳ Importando...' : `✦ Confirmar — Importar ${preview.produtos.filter(p => !p.eh_amostra).length} produtos`}
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* PASSO 3: Resultado */}
+        {resultado && (
+          <div>
+            <div style={{ textAlign: 'center', marginBottom: 20 }}>
+              <div style={{ fontSize: 48, marginBottom: 8 }}>🎉</div>
+              <div style={{ fontFamily: "'Cormorant Garamond',serif", fontSize: 22, color: 'var(--text)', marginBottom: 4 }}>
+                NF-e Importada com Sucesso!
+              </div>
+              <div style={{ color: 'var(--dim)', fontSize: 13 }}>
+                NF-e Nº {resultado.meta?.numero_nf} · {resultado.meta?.data_emissao}
+              </div>
+            </div>
+
+            <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 16, marginBottom: 14 }}>
+              {[
+                { label: '✅ Produtos novos cadastrados', val: resultado.importados, cor: 'var(--green)' },
+                { label: '📦 Estoques atualizados', val: resultado.atualizados, cor: 'var(--blue)' },
+                { label: '🎁 Amostras/brindes ignorados', val: resultado.amostras, cor: 'var(--dim)' },
+              ].map((i, idx) => (
+                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 0', borderBottom: idx < 2 ? '1px solid rgba(61,42,42,0.4)' : 'none', fontSize: 13 }}>
+                  <span style={{ color: 'var(--muted)' }}>{i.label}</span>
+                  <span style={{ fontWeight: 700, color: i.cor, fontSize: 16 }}>{i.val}</span>
+                </div>
+              ))}
+            </div>
+
+            {resultado.erros?.length > 0 && (
+              <div style={{ background: 'rgba(235,87,87,0.08)', borderRadius: 8, padding: 10, marginBottom: 12 }}>
+                <div style={{ color: 'var(--red)', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Avisos:</div>
+                {resultado.erros.map((e, i) => <div key={i} style={{ fontSize: 11, color: 'var(--red)', marginBottom: 3 }}>• {e}</div>)}
+              </div>
+            )}
+
+            <button className="btn btn-primary" style={{ width: '100%' }} onClick={onClose}>
+              ✓ Ver Estoque Atualizado
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
-
-function categorizar(descricao) {
-  const d = descricao.toUpperCase();
-  if (d.includes('BATOM') || d.includes('SOMBRA') || d.includes('BASE') ||
-      d.includes('BLUSH') || d.includes('MASCARA') || d.includes('CORRETIVO') ||
-      d.includes('PRIMER') || d.includes('GLOSS') || d.includes('DELINEADOR'))
-    return 'Maquiagem';
-  if (d.includes('HIDRATANTE') || d.includes('SERUM') || d.includes('SÉRUM') ||
-      d.includes('TONICO') || d.includes('TÔNICO') || d.includes('PROTETOR') ||
-      d.includes('ESFOLIANTE') || d.includes('LOCAO') || d.includes('LOÇÃO') ||
-      d.includes('GEL DE LIMPEZA') || d.includes('TIMEWISE') || d.includes('CLEAR PROOF'))
-    return 'Skin Care';
-  if (d.includes('PERFUM') || d.includes('DEO') || d.includes('COLONIA') ||
-      d.includes('BODY SPLASH') || d.includes('GARDEN SCENT') || d.includes('HERO'))
-    return 'Perfumaria';
-  if (d.includes('SHAMPOO') || d.includes('CONDICIONADOR') || d.includes('CAPILAR'))
-    return 'Cabelo';
-  if (d.includes('CORPORAL') || d.includes('CORPO') || d.includes('LAVANDA') ||
-      d.includes('APPLE') || d.includes('BERRY') || d.includes('VANILLA'))
-    return 'Corpo';
-  if (d.includes('ESPONJA') || d.includes('PINCEL') || d.includes('BOLSA') ||
-      d.includes('ESPELHO') || d.includes('KIT') || d.includes('PACK'))
-    return 'Acessórios';
-  return 'Outros';
-}
-
-function formatarNome(nome) {
-  nome = nome.replace(/\(K:\s*\d+\)/gi, '').trim();
-  return nome.split(' ').map(p =>
-    p.length > 2 ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()
-  ).join(' ').trim();
-}
-
-function calcularPrecoVenda(custo) {
-  if (!custo || custo <= 0) return 0;
-  const sugerido = custo * 2.2;
-  return Math.ceil(sugerido / 10) * 10 - 0.10;
-}
-
-// ============================================================
-// POST /importar/nfe
-// ============================================================
-router.post('/nfe', autenticar, upload.single('arquivo'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ erro: 'Nenhum arquivo enviado' });
-
-  const isPDF = req.file.mimetype === 'application/pdf' || req.file.originalname.endsWith('.pdf');
-  if (!isPDF) return res.status(400).json({ erro: 'Apenas arquivos PDF são aceitos' });
-
-  const { empresa_id } = req.usuario;
-  const { confirmar = false, estoque_minimo = 3 } = req.body;
-
-  try {
-    // Usar pdf-parse para extrair texto
-    const pdfData = await pdfParse(req.file.buffer);
-    const texto = pdfData.text;
-
-    if (!texto || texto.trim().length < 100) {
-      return res.status(400).json({ erro: 'Não foi possível ler o PDF. Verifique se é uma NF-e válida.' });
-    }
-
-    const { meta, produtos } = parsearNFe(texto);
-
-    if (!produtos.length) {
-      return res.status(400).json({ erro: 'Nenhum produto encontrado. Verifique se é uma NF-e da Mary Kay.' });
-    }
-
-    // Preview sem confirmar
-    if (!confirmar || confirmar === 'false') {
-      return res.json({ preview: true, meta, produtos, total: produtos.length });
-    }
-
-    // ── CONFIRMAR IMPORTAÇÃO ──
-    const resultado = { importados: 0, atualizados: 0, ignorados: 0, amostras: 0, erros: [] };
-
-    const categoriasCache = {};
-    const getCategoria = async (nome) => {
-      if (categoriasCache[nome]) return categoriasCache[nome];
-      const { rows: ex } = await db.query(
-        'SELECT id FROM categorias WHERE empresa_id=$1 AND LOWER(nome)=LOWER($2)', [empresa_id, nome]
-      );
-      if (ex[0]) { categoriasCache[nome] = ex[0].id; return ex[0].id; }
-      const { rows: nova } = await db.query(
-        'INSERT INTO categorias (empresa_id, nome) VALUES ($1,$2) RETURNING id', [empresa_id, nome]
-      );
-      categoriasCache[nome] = nova[0].id;
-      return nova[0].id;
-    };
-
-    for (const prod of produtos) {
-      if (prod.eh_amostra) { resultado.amostras++; continue; }
-
-      try {
-        const categoria_id = await getCategoria(prod.categoria);
-
-        const { rows: existente } = await db.query(
-          'SELECT id, estoque_atual FROM produtos WHERE empresa_id=$1 AND codigo_barras=$2',
-          [empresa_id, prod.codigo_marykay]
-        );
-
-        if (existente[0]) {
-          const novoEstoque = existente[0].estoque_atual + prod.quantidade;
-          await db.query(
-            `UPDATE produtos SET estoque_atual=$1, preco_custo=$2, atualizado_em=NOW() WHERE id=$3`,
-            [novoEstoque, prod.preco_custo, existente[0].id]
-          );
-          await db.query(
-            `INSERT INTO movimentacoes_estoque
-              (empresa_id, produto_id, tipo, quantidade, estoque_antes, estoque_depois, motivo)
-             VALUES ($1,$2,'entrada',$3,$4,$5,$6)`,
-            [empresa_id, existente[0].id, prod.quantidade,
-             existente[0].estoque_atual, novoEstoque,
-             `NF-e ${meta.numero_nf || ''} - Mary Kay`]
-          );
-          resultado.atualizados++;
-        } else {
-          const preco_venda = prod.preco_venda_sugerido > 0 ? prod.preco_venda_sugerido : prod.preco_custo * 2;
-          await db.query(
-            `INSERT INTO produtos
-              (empresa_id, categoria_id, nome, marca, codigo_barras,
-               preco_custo, preco_venda, estoque_atual, estoque_minimo)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-            [empresa_id, categoria_id, prod.nome, 'Mary Kay',
-             prod.codigo_marykay, prod.preco_custo, preco_venda,
-             prod.quantidade, estoque_minimo]
-          );
-          resultado.importados++;
-        }
-      } catch (e) {
-        resultado.erros.push(`"${prod.nome}": ${e.message}`);
-      }
-    }
-
-    res.json({
-      ...resultado,
-      meta,
-      total_produtos: produtos.length,
-      mensagem: `✅ NF-e importada! ${resultado.importados} produto(s) novo(s), ${resultado.atualizados} estoque(s) atualizado(s).`,
-    });
-
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ erro: 'Erro ao processar NF-e: ' + e.message });
-  }
-});
 
 // ============================================================
 // POST /importar/planilha
