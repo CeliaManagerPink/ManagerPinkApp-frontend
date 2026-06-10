@@ -1,6 +1,6 @@
 import { useState, useEffect, createContext, useContext } from "react";
 
-const API_URL = "https://managerpinkapp-production.up.railway.app";
+const API_URL = "http://localhost:3001";
 
 const api = {
   headers: () => ({ "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("token") || ""}` }),
@@ -114,6 +114,20 @@ select.input { cursor:pointer; }
 .prog-fill { height:100%; border-radius:2px; background:linear-gradient(90deg,var(--rose),var(--gold)); }
 .g2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
 .venda-layout { display:grid; grid-template-columns:1fr 360px; gap:18px; }
+
+.search-bar { display:flex; align-items:center; gap:8px; padding:10px 14px; background:var(--surface); border-bottom:1px solid var(--border); }
+.search-input { flex:1; background:var(--card); border:1px solid var(--border); border-radius:8px; padding:8px 12px; color:var(--text); font-size:13px; font-family:'DM Sans',sans-serif; outline:none; }
+.search-input:focus { border-color:var(--rose); }
+.pagination { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; border-top:1px solid var(--border); font-size:12.5px; color:var(--muted); }
+.pag-btns { display:flex; gap:6px; }
+.pag-btn { padding:5px 12px; border-radius:7px; border:1px solid var(--border); background:var(--card); color:var(--muted); cursor:pointer; font-size:12px; }
+.pag-btn:hover { color:var(--text); border-color:var(--muted); }
+.pag-btn.active { background:var(--rose); color:#fff; border-color:var(--rose); }
+.pag-btn:disabled { opacity:0.4; cursor:default; }
+.venda-modal-layout { display:grid; grid-template-columns:1fr 340px; gap:16px; height:70vh; }
+.venda-modal-lista { overflow-y:auto; }
+.venda-modal-carrinho { overflow-y:auto; border-left:1px solid var(--border); padding-left:16px; }
+
 @keyframes slideUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
 @keyframes spin { to { transform:rotate(360deg); } }
 @keyframes fadeIn { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
@@ -170,262 +184,6 @@ function Badge({ status, estoque, minimo }) {
   const [cls, label] = map[status] || ["badge-blue", status];
   return <span className={`badge ${cls}`}>{label}</span>;
 }
-
-// ============================================================
-// COMPONENTE: ImportarNFe
-// Adicionar no App.js junto com o ImportarPlanilha existente
-// ============================================================
-
-function ImportarNFe({ onToast, onClose, onSuccess }) {
-  const [arquivo, setArquivo]     = useState(null);
-  const [loading, setLoading]     = useState(false);
-  const [preview, setPreview]     = useState(null);   // dados antes de confirmar
-  const [resultado, setResultado] = useState(null);   // após confirmação
-
-  const handleArquivo = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      onToast('Use apenas arquivos PDF da NF-e', 'error');
-      return;
-    }
-    setArquivo(file);
-    setPreview(null);
-    setResultado(null);
-  };
-
-  // PASSO 1: Fazer preview (ler o PDF sem salvar)
-  const fazerPreview = async () => {
-    if (!arquivo) return onToast('Selecione o PDF da NF-e', 'error');
-    setLoading(true);
-    const formData = new FormData();
-    formData.append('arquivo', arquivo);
-    formData.append('confirmar', 'false');
-    try {
-      const res = await fetch(`${API_URL}/importar/nfe`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        body: formData,
-      });
-      const data = await res.json();
-      setLoading(false);
-      if (data.erro) return onToast(data.erro, 'error');
-      setPreview(data);
-    } catch {
-      setLoading(false);
-      onToast('Erro ao ler o PDF', 'error');
-    }
-  };
-
-  // PASSO 2: Confirmar importação
-  const confirmarImportacao = async () => {
-    setLoading(true);
-    const formData = new FormData();
-    formData.append('arquivo', arquivo);
-    formData.append('confirmar', 'true');
-    formData.append('estoque_minimo', '3');
-    try {
-      const res = await fetch(`${API_URL}/importar/nfe`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-        body: formData,
-      });
-      const data = await res.json();
-      setLoading(false);
-      if (data.erro) return onToast(data.erro, 'error');
-      setResultado(data);
-      setPreview(null);
-      if (data.importados > 0 || data.atualizados > 0) onSuccess?.();
-    } catch {
-      setLoading(false);
-      onToast('Erro ao importar', 'error');
-    }
-  };
-
-  const catCores = {
-    'Maquiagem':   '#e8627a',
-    'Skin Care':   '#56ccf2',
-    'Perfumaria':  '#d4a96a',
-    'Cabelo':      '#6fcf97',
-    'Corpo':       '#bb6bd9',
-    'Acessórios':  '#f2994a',
-    'Outros':      '#6a4f4f',
-  };
-
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal" style={{ width: 620, maxHeight: '90vh' }} onClick={e => e.stopPropagation()}>
-        <button className="modal-close" onClick={onClose}>×</button>
-        <div className="modal-title">📄 Importar Nota Fiscal Mary Kay</div>
-
-        {/* PASSO 1: Selecionar arquivo */}
-        {!preview && !resultado && (
-          <>
-            <div style={{ background: 'rgba(212,169,106,0.08)', border: '1px solid rgba(212,169,106,0.2)', borderRadius: 10, padding: '12px 16px', marginBottom: 16, fontSize: 12.5, color: 'var(--gold)', lineHeight: 1.6 }}>
-              <strong>📋 Como usar:</strong> Salve o PDF da NF-e que você recebe da Mary Kay e importe aqui. O sistema vai ler os produtos automaticamente, atualizar o estoque e registrar o preço de custo.
-            </div>
-
-            <label style={{ cursor: 'pointer', display: 'block' }}>
-              <div style={{ border: `2px dashed ${arquivo ? 'var(--rose)' : 'var(--border)'}`, borderRadius: 10, padding: '28px 20px', textAlign: 'center', background: arquivo ? 'rgba(232,98,122,0.05)' : 'var(--surface)', marginBottom: 14, transition: 'all .2s' }}>
-                <div style={{ fontSize: 40, marginBottom: 8 }}>📄</div>
-                <div style={{ color: 'var(--text)', fontSize: 14, fontWeight: 600, marginBottom: 4 }}>
-                  {arquivo ? arquivo.name : 'Clique para selecionar o PDF da NF-e'}
-                </div>
-                <div style={{ color: 'var(--dim)', fontSize: 12 }}>Apenas PDF · DANFE / NF-e Mary Kay</div>
-              </div>
-              <input type="file" accept=".pdf" onChange={handleArquivo} style={{ display: 'none' }} />
-            </label>
-
-            {arquivo && (
-              <div style={{ background: 'rgba(232,98,122,0.1)', border: '1px solid rgba(232,98,122,0.2)', borderRadius: 8, padding: '9px 13px', fontSize: 13, color: 'var(--rose-l)', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>✓</span><span>{arquivo.name} ({(arquivo.size / 1024).toFixed(0)}KB)</span>
-              </div>
-            )}
-
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
-              <button className="btn btn-primary" onClick={fazerPreview} disabled={loading || !arquivo}>
-                {loading ? '⏳ Lendo NF-e...' : '🔍 Ler Nota Fiscal'}
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* PASSO 2: Preview dos produtos */}
-        {preview && !resultado && (
-          <>
-            {/* Dados da NF */}
-            <div style={{ background: 'var(--surface)', borderRadius: 10, padding: '12px 16px', marginBottom: 16, display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-              {[
-                { label: 'NF-e Nº', val: preview.meta?.numero_nf || '—' },
-                { label: 'Data', val: preview.meta?.data_emissao || '—' },
-                { label: 'Fornecedor', val: preview.meta?.fornecedor || 'Mary Kay' },
-                { label: 'Produtos lidos', val: `${preview.total}` },
-              ].map((i, idx) => (
-                <div key={idx}>
-                  <div style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 2 }}>{i.label}</div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text)' }}>{i.val}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Lista de produtos */}
-            <div style={{ maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 10, marginBottom: 14 }}>
-              {preview.produtos.map((p, i) => (
-                <div key={i} style={{
-                  display: 'flex', alignItems: 'center', gap: 10,
-                  padding: '9px 14px',
-                  borderBottom: i < preview.produtos.length - 1 ? '1px solid rgba(61,42,42,0.4)' : 'none',
-                  background: p.eh_amostra ? 'rgba(106,79,79,0.1)' : 'transparent',
-                  opacity: p.eh_amostra ? 0.6 : 1,
-                }}>
-                  <div style={{ width: 8, height: 8, borderRadius: '50%', background: catCores[p.categoria] || '#6a4f4f', flexShrink: 0 }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {p.nome}
-                      {p.eh_amostra && <span style={{ fontSize: 10, color: 'var(--dim)', marginLeft: 6 }}>(amostra — será ignorada)</span>}
-                    </div>
-                    <div style={{ fontSize: 10.5, color: 'var(--dim)', marginTop: 1 }}>
-                      {p.codigo_marykay} · {p.categoria}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)' }}>
-                      Custo: <span style={{ color: 'var(--text)' }}>R$ {p.preco_custo.toFixed(2)}</span>
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--green)' }}>
-                      Sugerido: R$ {p.preco_venda_sugerido.toFixed(2)} · {p.quantidade} un
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ fontSize: 11, color: 'var(--dim)', marginBottom: 12, padding: '8px 12px', background: 'var(--surface)', borderRadius: 8 }}>
-              💡 <strong style={{ color: 'var(--gold)' }}>Produtos novos</strong> serão cadastrados com o preço de venda sugerido (2.2x o custo).
-              <strong style={{ color: 'var(--blue)' }}> Produtos já cadastrados</strong> terão o estoque somado e o custo atualizado.
-              Amostras e brindes são ignorados automaticamente.
-            </div>
-
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={() => setPreview(null)}>← Voltar</button>
-              <button className="btn btn-primary" onClick={confirmarImportacao} disabled={loading}>
-                {loading ? '⏳ Importando...' : `✦ Confirmar — Importar ${preview.produtos.filter(p => !p.eh_amostra).length} produtos`}
-              </button>
-            </div>
-          </>
-        )}
-
-        {/* PASSO 3: Resultado */}
-        {resultado && (
-          <div>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <div style={{ fontSize: 48, marginBottom: 8 }}>🎉</div>
-              <div style={{ fontFamily: "'Cormorant Garamond',serif", fontSize: 22, color: 'var(--text)', marginBottom: 4 }}>
-                NF-e Importada com Sucesso!
-              </div>
-              <div style={{ color: 'var(--dim)', fontSize: 13 }}>
-                NF-e Nº {resultado.meta?.numero_nf} · {resultado.meta?.data_emissao}
-              </div>
-            </div>
-
-            <div style={{ background: 'var(--surface)', borderRadius: 12, padding: 16, marginBottom: 14 }}>
-              {[
-                { label: '✅ Produtos novos cadastrados', val: resultado.importados, cor: 'var(--green)' },
-                { label: '📦 Estoques atualizados', val: resultado.atualizados, cor: 'var(--blue)' },
-                { label: '🎁 Amostras/brindes ignorados', val: resultado.amostras, cor: 'var(--dim)' },
-              ].map((i, idx) => (
-                <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 0', borderBottom: idx < 2 ? '1px solid rgba(61,42,42,0.4)' : 'none', fontSize: 13 }}>
-                  <span style={{ color: 'var(--muted)' }}>{i.label}</span>
-                  <span style={{ fontWeight: 700, color: i.cor, fontSize: 16 }}>{i.val}</span>
-                </div>
-              ))}
-            </div>
-
-            {resultado.erros?.length > 0 && (
-              <div style={{ background: 'rgba(235,87,87,0.08)', borderRadius: 8, padding: 10, marginBottom: 12 }}>
-                <div style={{ color: 'var(--red)', fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Avisos:</div>
-                {resultado.erros.map((e, i) => <div key={i} style={{ fontSize: 11, color: 'var(--red)', marginBottom: 3 }}>• {e}</div>)}
-              </div>
-            )}
-
-            <button className="btn btn-primary" style={{ width: '100%' }} onClick={onClose}>
-              ✓ Ver Estoque Atualizado
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================
-// COMO INTEGRAR NO App.js
-// ============================================================
-/*
-1. Cole a função ImportarNFe acima junto com ImportarPlanilha no App.js
-
-2. No componente Estoque, adicione o estado:
-   const [modalNFe, setModalNFe] = useState(false);
-
-3. No card-header do Estoque, adicione o botão ao lado do existente:
-   <button className="btn btn-ghost" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModalNFe(true)}>
-     📄 Importar NF-e
-   </button>
-
-4. No return do Estoque, adicione o modal:
-   {modalNFe && (
-     <ImportarNFe
-       onToast={onToast}
-       onClose={() => setModalNFe(false)}
-       onSuccess={refetch}
-     />
-   )}
-
-5. No server.js, SUBSTITUIR a linha do importar pelo novo:
-   // Remover: app.use('/importar', require('./routes/importar'));
-   // Adicionar: app.use('/importar', require('./routes/importar_nfe'));
-*/
 
 // ============================================================
 // IMPORTAR PLANILHA
@@ -654,9 +412,18 @@ function Estoque({ onToast }) {
   const [modal, setModal] = useState(null);
   const [modalImport, setModalImport] = useState(false);
   const [modalNFe, setModalNFe] = useState(false);
+  const [busca, setBusca] = useState("");
+  const [pagina, setPagina] = useState(1);
+  const POR_PAGINA = 20;
   const [form, setForm] = useState({ nome: "", marca: "", categoria_id: "", preco_custo: "", preco_venda: "", estoque_atual: "", estoque_minimo: 5 });
   const [salvando, setSalvando] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const produtosFiltrados = (produtos || []).filter(p =>
+    !busca || p.nome.toLowerCase().includes(busca.toLowerCase()) || (p.marca || "").toLowerCase().includes(busca.toLowerCase())
+  );
+  const totalPaginas = Math.ceil(produtosFiltrados.length / POR_PAGINA);
+  const produtosPagina = produtosFiltrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   const salvarProduto = async () => {
     setSalvando(true);
@@ -672,50 +439,73 @@ function Estoque({ onToast }) {
     setModal({ id: p.id });
   };
 
+  useEffect(() => { setPagina(1); }, [busca]);
+
   if (loading) return <Loading />;
 
   return (
     <div>
       <div className="card">
         <div className="card-header">
-          <span className="card-title">Lista de Produtos</span>
+          <span className="card-title">Lista de Produtos <span style={{color:"var(--dim)",fontSize:12}}>({produtosFiltrados.length})</span></span>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-ghost" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModalImport(true)}>
-              📥 Importar Planilha
-            </button>
-            <button className="btn btn-ghost" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModalNFe(true)}>
-               📄 Importar NF-e
-            </button>
-            <button className="btn btn-primary" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModal({})}>
-              + Novo Produto
-            </button>
+            <button className="btn btn-ghost" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModalImport(true)}>📥 Planilha</button>
+            <button className="btn btn-ghost" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModalNFe(true)}>📄 NF-e</button>
+            <button className="btn btn-primary" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => setModal({})}>+ Produto</button>
           </div>
         </div>
-        {!produtos?.length ? (
-          <div className="empty"><div className="empty-icon">📦</div>Nenhum produto cadastrado ainda.</div>
+
+        {/* Barra de busca */}
+        <div className="search-bar">
+          <span style={{color:"var(--dim)"}}>🔍</span>
+          <input className="search-input" placeholder="Buscar por nome ou marca..." value={busca} onChange={e => { setBusca(e.target.value); }} />
+          {busca && <button onClick={() => setBusca("")} style={{background:"none",border:"none",color:"var(--dim)",cursor:"pointer",fontSize:18}}>×</button>}
+        </div>
+
+        {!produtosFiltrados.length ? (
+          <div className="empty"><div className="empty-icon">📦</div>{busca ? "Nenhum produto encontrado." : "Nenhum produto cadastrado ainda."}</div>
         ) : (
-          <table>
-            <thead>
-              <tr><th>Produto</th><th>Categoria</th><th>Custo</th><th>Venda</th><th>Margem</th><th>Estoque</th><th>Status</th><th></th></tr>
-            </thead>
-            <tbody>
-              {produtos.map((p) => {
-                const margem = p.preco_venda > 0 ? (((p.preco_venda - p.preco_custo) / p.preco_venda) * 100).toFixed(0) : 0;
-                return (
-                  <tr key={p.id}>
-                    <td><div style={{ fontWeight: 500 }}>{p.nome}</div>{p.marca && <div style={{ fontSize: 11, color: "var(--dim)" }}>{p.marca}</div>}</td>
-                    <td>{p.categoria_nome ? <span className="badge badge-blue">{p.categoria_icone} {p.categoria_nome}</span> : "—"}</td>
-                    <td style={{ color: "var(--muted)" }}>R$ {Number(p.preco_custo).toFixed(2)}</td>
-                    <td style={{ color: "var(--rose-l)", fontWeight: 500 }}>R$ {Number(p.preco_venda).toFixed(2)}</td>
-                    <td style={{ color: "var(--green)" }}>{margem}%</td>
-                    <td>{p.estoque_atual} un</td>
-                    <td><Badge estoque={p.estoque_atual} minimo={p.estoque_minimo} /></td>
-                    <td><button className="btn btn-ghost" style={{ padding: "4px 10px", fontSize: 11 }} onClick={() => abrirEditar(p)}>Editar</button></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <>
+            <table>
+              <thead>
+                <tr><th>Produto</th><th>Categoria</th><th>Custo</th><th>Venda</th><th>Margem</th><th>Estoque</th><th>Status</th><th></th></tr>
+              </thead>
+              <tbody>
+                {produtosPagina.map((p) => {
+                  const margem = p.preco_venda > 0 ? (((p.preco_venda - p.preco_custo) / p.preco_venda) * 100).toFixed(0) : 0;
+                  return (
+                    <tr key={p.id}>
+                      <td><div style={{ fontWeight: 500 }}>{p.nome}</div>{p.marca && <div style={{ fontSize: 11, color: "var(--dim)" }}>{p.marca}</div>}</td>
+                      <td>{p.categoria_nome ? <span className="badge badge-blue">{p.categoria_icone} {p.categoria_nome}</span> : "—"}</td>
+                      <td style={{ color: "var(--muted)" }}>R$ {Number(p.preco_custo).toFixed(2)}</td>
+                      <td style={{ color: "var(--rose-l)", fontWeight: 500 }}>R$ {Number(p.preco_venda).toFixed(2)}</td>
+                      <td style={{ color: "var(--green)" }}>{margem}%</td>
+                      <td>{p.estoque_atual} un</td>
+                      <td><Badge estoque={p.estoque_atual} minimo={p.estoque_minimo} /></td>
+                      <td><button className="btn btn-ghost" style={{ padding: "4px 10px", fontSize: 11 }} onClick={() => abrirEditar(p)}>Editar</button></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            {/* Paginação */}
+            {totalPaginas > 1 && (
+              <div className="pagination">
+                <span>Mostrando {((pagina-1)*POR_PAGINA)+1}–{Math.min(pagina*POR_PAGINA, produtosFiltrados.length)} de {produtosFiltrados.length} produtos</span>
+                <div className="pag-btns">
+                  <button className="pag-btn" disabled={pagina === 1} onClick={() => setPagina(p => p - 1)}>← Anterior</button>
+                  {Array.from({length: Math.min(5, totalPaginas)}, (_, i) => {
+                    const p = Math.max(1, Math.min(pagina - 2, totalPaginas - 4)) + i;
+                    return p <= totalPaginas ? (
+                      <button key={p} className={`pag-btn ${p === pagina ? "active" : ""}`} onClick={() => setPagina(p)}>{p}</button>
+                    ) : null;
+                  })}
+                  <button className="pag-btn" disabled={pagina === totalPaginas} onClick={() => setPagina(p => p + 1)}>Próxima →</button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -753,20 +543,8 @@ function Estoque({ onToast }) {
         </Modal>
       )}
 
-      {modalImport && (
-        <ImportarPlanilha
-          onToast={onToast}
-          onClose={() => setModalImport(false)}
-          onSuccess={refetch}
-        />
-      )}
-{modalNFe && (
-  <ImportarNFe
-    onToast={onToast}
-    onClose={() => setModalNFe(false)}
-    onSuccess={refetch}
-  />
-)}
+      {modalImport && <ImportarPlanilha onToast={onToast} onClose={() => setModalImport(false)} onSuccess={refetch} />}
+      {modalNFe && <ImportarNFe onToast={onToast} onClose={() => setModalNFe(false)} onSuccess={refetch} />}
     </div>
   );
 }
@@ -777,11 +555,15 @@ function Estoque({ onToast }) {
 function NovaVenda({ onToast }) {
   const { data: produtos } = useFetch("/produtos");
   const { data: clientes } = useFetch("/clientes");
+  const [modalAberto, setModalAberto] = useState(false);
   const [carrinho, setCarrinho] = useState([]);
   const [desconto, setDesconto] = useState(0);
   const [clienteId, setClienteId] = useState("");
   const [pagamento, setPagamento] = useState("pix");
   const [salvando, setSalvando] = useState(false);
+  const [buscaProd, setBuscaProd] = useState("");
+  const [buscaCliente, setBuscaCliente] = useState("");
+  const [vendaConcluida, setVendaConcluida] = useState(null);
 
   const addItem = (p) => setCarrinho((c) => {
     const ex = c.find((x) => x.id === p.id);
@@ -789,6 +571,10 @@ function NovaVenda({ onToast }) {
     return [...c, { ...p, qty: 1 }];
   });
   const remItem = (id) => setCarrinho((c) => c.filter((x) => x.id !== id));
+  const setQty = (id, qty) => {
+    if (qty <= 0) return remItem(id);
+    setCarrinho(c => c.map(x => x.id === id ? { ...x, qty } : x));
+  };
 
   const subtotal = carrinho.reduce((s, i) => s + Number(i.preco_venda) * i.qty, 0);
   const descontoVal = subtotal * (desconto / 100);
@@ -798,88 +584,180 @@ function NovaVenda({ onToast }) {
   const margem = total > 0 ? ((lucro / total) * 100).toFixed(1) : 0;
   const fmt = (v) => `R$ ${Number(v).toFixed(2)}`;
 
+  const prodsFiltrados = (produtos || []).filter(p =>
+    !buscaProd || p.nome.toLowerCase().includes(buscaProd.toLowerCase()) || (p.marca||"").toLowerCase().includes(buscaProd.toLowerCase())
+  );
+  const clientesFiltrados = (clientes || []).filter(c =>
+    !buscaCliente || c.nome.toLowerCase().includes(buscaCliente.toLowerCase())
+  );
+
   const finalizar = async () => {
+    if (!carrinho.length) return onToast("Carrinho vazio", "error");
     setSalvando(true);
     const res = await api.post("/vendas", { cliente_id: clienteId || null, desconto_pct: desconto, forma_pagamento: pagamento, itens: carrinho.map((i) => ({ produto_id: i.id, quantidade: i.qty })) });
     setSalvando(false);
     if (res.erro) return onToast(res.erro, "error");
-    onToast("Venda registrada com sucesso!");
-    setCarrinho([]); setDesconto(0); setClienteId("");
+    setVendaConcluida({ total, lucro, margem });
+    setCarrinho([]); setDesconto(0); setClienteId(""); setModalAberto(false);
   };
 
+  const novaVenda = () => { setVendaConcluida(null); setModalAberto(true); };
+
   return (
-    <div className="venda-layout">
-      <div>
-        <div className="card">
-          <div className="card-header"><span className="card-title">Produtos</span></div>
-          {!produtos?.length
-            ? <div className="empty"><div className="empty-icon">📦</div>Cadastre produtos primeiro.</div>
-            : <table>
-                <thead><tr><th>Produto</th><th>Preço</th><th>Estoque</th><th></th></tr></thead>
-                <tbody>
-                  {produtos.map((p) => (
-                    <tr key={p.id}>
-                      <td><div style={{ fontWeight: 500 }}>{p.nome}</div><div style={{ fontSize: 11, color: "var(--dim)" }}>{p.marca}</div></td>
-                      <td style={{ color: "var(--rose-l)", fontWeight: 500 }}>{fmt(p.preco_venda)}</td>
-                      <td>{p.estoque_atual} un</td>
-                      <td><button className="btn btn-primary" style={{ padding: "5px 12px", fontSize: 11 }} onClick={() => addItem(p)} disabled={p.estoque_atual <= 0}>{p.estoque_atual <= 0 ? "Sem estoque" : "+ Add"}</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-          }
+    <div>
+      {/* Tela principal */}
+      {vendaConcluida ? (
+        <div style={{ textAlign:"center", padding:"60px 20px" }}>
+          <div style={{ fontSize:60, marginBottom:16 }}>✅</div>
+          <div style={{ fontFamily:"'Cormorant Garamond',serif", fontSize:28, color:"var(--text)", marginBottom:24 }}>Venda Concluída!</div>
+          <div className="card" style={{ display:"inline-block", minWidth:300, marginBottom:24 }}>
+            <div className="card-body">
+              {[
+                { label:"Total", val: fmt(vendaConcluida.total), cor:"var(--green)" },
+                { label:"Lucro", val: fmt(vendaConcluida.lucro), cor:"var(--green)" },
+                { label:"Margem", val: `${vendaConcluida.margem}%`, cor:"var(--blue)" },
+              ].map((i,idx) => (
+                <div key={idx} style={{ display:"flex", justifyContent:"space-between", padding:"8px 0", borderBottom:"1px solid var(--border)" }}>
+                  <span style={{ color:"var(--muted)" }}>{i.label}</span>
+                  <span style={{ color:i.cor, fontWeight:700, fontSize:15 }}>{i.val}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div><button className="btn btn-primary" style={{ padding:"12px 32px" }} onClick={novaVenda}>+ Nova Venda</button></div>
         </div>
-      </div>
-      <div>
-        <div className="card" style={{ position: "sticky", top: 70 }}>
-          <div className="card-header"><span className="card-title">Carrinho</span></div>
-          <div className="card-body">
-            {carrinho.length === 0
-              ? <div className="empty" style={{ padding: "24px 0" }}><div className="empty-icon">🛒</div>Carrinho vazio</div>
-              : <>
-                  {carrinho.map((i) => (
-                    <div key={i.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, fontSize: 12.5 }}>
-                      <div><div style={{ fontWeight: 500 }}>{i.nome}</div><div style={{ fontSize: 11, color: "var(--dim)" }}>x{i.qty} × {fmt(i.preco_venda)}</div></div>
-                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        <span style={{ color: "var(--rose-l)" }}>{fmt(i.preco_venda * i.qty)}</span>
-                        <button onClick={() => remItem(i.id)} style={{ background: "none", border: "none", color: "var(--dim)", cursor: "pointer", fontSize: 18 }}>×</button>
+      ) : (
+        <div style={{ textAlign:"center", padding:"60px 20px" }}>
+          <div style={{ fontSize:52, marginBottom:16 }}>🛒</div>
+          <div style={{ fontFamily:"'Cormorant Garamond',serif", fontSize:24, color:"var(--text)", marginBottom:8 }}>Registrar Nova Venda</div>
+          <div style={{ color:"var(--muted)", fontSize:13, marginBottom:28 }}>Busque produtos e clientes de forma rápida</div>
+          <button className="btn btn-primary" style={{ padding:"13px 36px", fontSize:15 }} onClick={() => setModalAberto(true)}>
+            ◎ Iniciar Venda
+          </button>
+        </div>
+      )}
+
+      {/* Modal de venda */}
+      {modalAberto && (
+        <div className="overlay" onClick={() => setModalAberto(false)}>
+          <div className="modal" style={{ width:"90vw", maxWidth:900, maxHeight:"90vh" }} onClick={e => e.stopPropagation()}>
+            <button className="modal-close" onClick={() => setModalAberto(false)}>×</button>
+            <div className="modal-title">🛒 Nova Venda</div>
+
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 320px", gap:16, height:"72vh" }}>
+              {/* Lista de produtos */}
+              <div style={{ display:"flex", flexDirection:"column", overflow:"hidden" }}>
+                <input className="search-input" placeholder="🔍 Buscar produto ou marca..." value={buscaProd}
+                  onChange={e => setBuscaProd(e.target.value)}
+                  style={{ marginBottom:10, padding:"9px 12px" }} />
+                <div style={{ flex:1, overflowY:"auto", border:"1px solid var(--border)", borderRadius:10 }}>
+                  {!prodsFiltrados.length ? (
+                    <div className="empty"><div className="empty-icon">📦</div>Nenhum produto encontrado.</div>
+                  ) : prodsFiltrados.map(p => {
+                    const noCarrinho = carrinho.find(c => c.id === p.id);
+                    return (
+                      <div key={p.id} style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 14px", borderBottom:"1px solid rgba(61,42,42,0.4)", background: noCarrinho ? "rgba(232,98,122,0.05)" : "transparent" }}>
+                        <div style={{ flex:1 }}>
+                          <div style={{ fontWeight:500, fontSize:13 }}>{p.nome}</div>
+                          <div style={{ fontSize:11, color:"var(--dim)" }}>{p.marca} · {p.estoque_atual} em estoque</div>
+                        </div>
+                        <span style={{ color:"var(--rose-l)", fontWeight:600, fontSize:13 }}>{fmt(p.preco_venda)}</span>
+                        <button
+                          style={{ width:30, height:30, borderRadius:15, border:"1px solid", borderColor: noCarrinho ? "var(--rose)" : "var(--border)", background: noCarrinho ? "var(--rose)" : "var(--card)", color: noCarrinho ? "#fff" : "var(--rose)", cursor:"pointer", fontSize:18, fontWeight:700, display:"flex", alignItems:"center", justifyContent:"center" }}
+                          onClick={() => addItem(p)}
+                          disabled={p.estoque_atual <= 0}
+                        >
+                          {noCarrinho ? noCarrinho.qty : "+"}
+                        </button>
                       </div>
-                    </div>
-                  ))}
-                  <div style={{ height: 1, background: "var(--border)", margin: "12px 0" }} />
-                  <div className="input-group">
-                    <label className="input-label">Cliente (opcional)</label>
-                    <select className="input" value={clienteId} onChange={(e) => setClienteId(e.target.value)}>
-                      <option value="">Sem cadastro</option>
-                      {(clientes || []).map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
-                    </select>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Carrinho */}
+              <div style={{ display:"flex", flexDirection:"column", borderLeft:"1px solid var(--border)", paddingLeft:16, overflow:"hidden" }}>
+                <div style={{ fontFamily:"'Cormorant Garamond',serif", fontSize:16, marginBottom:10, color:"var(--text)" }}>
+                  Carrinho {carrinho.length > 0 && <span style={{ fontSize:12, color:"var(--rose)" }}>({carrinho.reduce((s,i)=>s+i.qty,0)} itens)</span>}
+                </div>
+
+                {carrinho.length === 0 ? (
+                  <div style={{ textAlign:"center", padding:"20px 0", color:"var(--dim)", fontSize:13 }}>🛒 Adicione produtos</div>
+                ) : (
+                  <div style={{ flex:1, overflowY:"auto", marginBottom:10 }}>
+                    {carrinho.map(i => (
+                      <div key={i.id} style={{ display:"flex", alignItems:"center", gap:8, paddingBottom:8, borderBottom:"1px solid rgba(61,42,42,0.3)", marginBottom:8, fontSize:12.5 }}>
+                        <div style={{ flex:1 }}>
+                          <div style={{ fontWeight:500 }}>{i.nome}</div>
+                          <div style={{ fontSize:11, color:"var(--dim)" }}>{fmt(i.preco_venda)}/un</div>
+                        </div>
+                        <div style={{ display:"flex", alignItems:"center", gap:4 }}>
+                          <button onClick={() => setQty(i.id, i.qty-1)} style={{ width:22, height:22, borderRadius:11, border:"1px solid var(--border)", background:"var(--card)", color:"var(--muted)", cursor:"pointer", fontSize:14 }}>−</button>
+                          <span style={{ minWidth:20, textAlign:"center" }}>{i.qty}</span>
+                          <button onClick={() => setQty(i.id, i.qty+1)} style={{ width:22, height:22, borderRadius:11, border:"1px solid var(--border)", background:"var(--card)", color:"var(--muted)", cursor:"pointer", fontSize:14 }}>+</button>
+                        </div>
+                        <span style={{ color:"var(--rose-l)", fontWeight:600, minWidth:60, textAlign:"right" }}>{fmt(i.preco_venda*i.qty)}</span>
+                      </div>
+                    ))}
                   </div>
-                  <div className="input-row">
-                    <div className="input-group"><label className="input-label">Desconto %</label><input className="input" type="number" value={desconto} onChange={(e) => setDesconto(Number(e.target.value))} min="0" max="100" /></div>
-                    <div className="input-group"><label className="input-label">Pagamento</label>
-                      <select className="input" value={pagamento} onChange={(e) => setPagamento(e.target.value)}>
-                        {["pix", "dinheiro", "cartao_credito", "cartao_debito"].map((p) => <option key={p} value={p}>{p.replace("_", " ")}</option>)}
+                )}
+
+                <div style={{ borderTop:"1px solid var(--border)", paddingTop:10 }}>
+                  {/* Busca cliente */}
+                  <div style={{ marginBottom:8 }}>
+                    <div style={{ fontSize:9.5, color:"var(--dim)", letterSpacing:1.5, textTransform:"uppercase", marginBottom:4 }}>Cliente</div>
+                    <input className="search-input" placeholder="🔍 Buscar cliente..." value={buscaCliente}
+                      onChange={e => { setBuscaCliente(e.target.value); setClienteId(""); }}
+                      style={{ fontSize:12 }} />
+                    {buscaCliente && (
+                      <div style={{ background:"var(--card)", border:"1px solid var(--border)", borderRadius:8, maxHeight:100, overflowY:"auto", marginTop:4 }}>
+                        <div style={{ padding:"7px 10px", cursor:"pointer", fontSize:12, color:"var(--dim)" }} onClick={() => { setClienteId(""); setBuscaCliente(""); }}>
+                          Sem cliente
+                        </div>
+                        {clientesFiltrados.slice(0,5).map(c => (
+                          <div key={c.id} style={{ padding:"7px 10px", cursor:"pointer", fontSize:12, borderTop:"1px solid rgba(61,42,42,0.3)", background: clienteId===c.id ? "rgba(232,98,122,0.1)" : "transparent", color: clienteId===c.id ? "var(--rose-l)" : "var(--text)" }}
+                            onClick={() => { setClienteId(c.id); setBuscaCliente(c.nome); }}>
+                            {c.nome}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8, marginBottom:10 }}>
+                    <div>
+                      <div style={{ fontSize:9.5, color:"var(--dim)", letterSpacing:1.5, textTransform:"uppercase", marginBottom:4 }}>Desconto %</div>
+                      <input className="input" type="number" value={desconto} onChange={e => setDesconto(Number(e.target.value))} min="0" max="100" style={{ fontSize:12, padding:"7px 10px" }} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize:9.5, color:"var(--dim)", letterSpacing:1.5, textTransform:"uppercase", marginBottom:4 }}>Pagamento</div>
+                      <select className="input" value={pagamento} onChange={e => setPagamento(e.target.value)} style={{ fontSize:12, padding:"7px 10px" }}>
+                        {["pix","dinheiro","cartao_credito","cartao_debito"].map(p => <option key={p} value={p}>{p.replace("_"," ")}</option>)}
                       </select>
                     </div>
                   </div>
-                  <div className="calc-box">
-                    <div className="calc-row"><span style={{ color: "var(--muted)" }}>Subtotal</span><span>{fmt(subtotal)}</span></div>
-                    {desconto > 0 && <div className="calc-row"><span style={{ color: "var(--muted)" }}>Desconto {desconto}%</span><span style={{ color: "var(--red)" }}>− {fmt(descontoVal)}</span></div>}
-                    <div className="calc-row calc-total"><span>Total</span><span style={{ color: "var(--green)" }}>{fmt(total)}</span></div>
+
+                  <div style={{ background:"var(--surface)", borderRadius:8, padding:10, marginBottom:8 }}>
+                    <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}><span style={{ color:"var(--muted)" }}>Subtotal</span><span>{fmt(subtotal)}</span></div>
+                    {desconto > 0 && <div style={{ display:"flex", justifyContent:"space-between", fontSize:12, marginBottom:4 }}><span style={{ color:"var(--muted)" }}>Desconto {desconto}%</span><span style={{ color:"var(--red)" }}>− {fmt(descontoVal)}</span></div>}
+                    <div style={{ display:"flex", justifyContent:"space-between", fontWeight:700, fontSize:15, paddingTop:6, borderTop:"1px solid var(--border)", marginTop:4 }}><span>Total</span><span style={{ color:"var(--green)" }}>{fmt(total)}</span></div>
                   </div>
-                  <div className="lucro-box" style={{ marginBottom: 12 }}>
-                    <div style={{ fontSize: 9, color: "var(--dim)", letterSpacing: 2, marginBottom: 3 }}>LUCRO DESTA VENDA</div>
-                    <div className="lucro-val">{fmt(lucro)}</div>
-                    <div style={{ fontSize: 11, color: "var(--green)", opacity: .8 }}>Margem: {margem}%</div>
+
+                  <div style={{ background:"rgba(111,207,151,0.08)", border:"1px solid rgba(111,207,151,0.2)", borderRadius:8, padding:"8px 10px", marginBottom:10, textAlign:"center" }}>
+                    <div style={{ fontSize:9, color:"var(--dim)", letterSpacing:2, marginBottom:2 }}>LUCRO</div>
+                    <div style={{ color:"var(--green)", fontFamily:"'Cormorant Garamond',serif", fontSize:18 }}>{fmt(lucro)}</div>
+                    <div style={{ color:"var(--green)", fontSize:10, opacity:.8 }}>Margem: {margem}%</div>
                   </div>
-                  <button className="btn btn-primary" style={{ width: "100%", padding: 11 }} onClick={finalizar} disabled={salvando}>
+
+                  <button className="btn btn-primary" style={{ width:"100%", padding:11 }} onClick={finalizar} disabled={salvando || !carrinho.length}>
                     {salvando ? "Registrando..." : "✓ Finalizar Venda"}
                   </button>
-                </>
-            }
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -946,572 +824,6 @@ function Clientes({ onToast }) {
 }
 
 // ============================================================
-// GLAMOUR MANAGER — Módulo de Trocas entre Consultoras
-// Adicionar no App.jsx como nova página
-// ============================================================
-
-// Adicionar no array nav do App.jsx:
-// { id: "trocas", icon: "⇄", label: "Trocas" }
-
-// Adicionar no objeto pages do App.jsx:
-// trocas: <Trocas onToast={show} />
-
-// Adicionar no objeto titles do App.jsx:
-// trocas: "Trocas entre Consultoras"
-
-// ============================================================
-// ESTILOS ADICIONAIS — colar dentro da const css do App.jsx
-// ============================================================
-const cssExtra = `
-.trocas-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:24px; }
-.troca-stat { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; position:relative; overflow:hidden; }
-.troca-stat::before { content:''; position:absolute; top:0; left:0; right:0; height:2px; }
-.troca-stat.rose::before { background:linear-gradient(90deg,var(--rose),var(--gold)); }
-.troca-stat.gold::before { background:linear-gradient(90deg,var(--gold),var(--rose)); }
-.troca-stat.blue::before { background:linear-gradient(90deg,var(--blue),#2f80ed); }
-.troca-stat.red::before { background:linear-gradient(90deg,var(--red),#c0392b); }
-.troca-tipo { display:inline-block; padding:2px 10px; border-radius:20px; font-size:10.5px; font-weight:600; }
-.tipo-troca { background:rgba(86,204,242,.15); color:var(--blue); }
-.tipo-emprestimo { background:rgba(212,169,106,.15); color:var(--gold); }
-.tipo-venda { background:rgba(111,207,151,.15); color:var(--green); }
-.direcao-enviou { background:rgba(232,98,122,.15); color:var(--rose-l); }
-.direcao-recebeu { background:rgba(187,107,217,.15); color:#bb6bd9; }
-.troca-card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:10px; transition:border-color .2s; }
-.troca-card:hover { border-color:rgba(232,98,122,.3); }
-.troca-card.atrasada { border-color:rgba(235,87,87,.3); background:rgba(235,87,87,.03); }
-.tabs-trocas { display:flex; gap:4px; margin-bottom:18px; background:var(--card); border-radius:10px; padding:4px; border:1px solid var(--border); }
-.tab-troca { flex:1; padding:7px; border-radius:7px; font-size:12.5px; cursor:pointer; text-align:center; color:var(--muted); border:none; background:transparent; font-family:'DM Sans',sans-serif; transition:all .2s; }
-.tab-troca.active { background:var(--surface); color:var(--rose-l); border:1px solid var(--border); }
-.link-box { background:rgba(86,204,242,.08); border:1px solid rgba(86,204,242,.2); border-radius:10px; padding:14px; margin-top:14px; }
-.link-url { font-size:11px; color:var(--blue); word-break:break-all; margin-bottom:8px; }
-`;
-
-// ============================================================
-// COMPONENTE PRINCIPAL
-// ============================================================
-function Trocas({ onToast }) {
-  const [aba, setAba]                   = useState('trocas');
-  const [modalTroca, setModalTroca]     = useState(false);
-  const [modalConsultora, setModalConsultora] = useState(false);
-  const [modalConvite, setModalConvite] = useState(null);
-  const [linkGerado, setLinkGerado]     = useState(null);
-  const [salvando, setSalvando]         = useState(false);
-  const [filtroStatus, setFiltroStatus] = useState('abertas');
-
-  const { data: trocasData, refetch: refetchTrocas } = useFetch('/trocas');
-  const trocas = Array.isArray(trocasData) ? trocasData : [];
-  const { data: consultoras,refetch: refetchConsultoras } = useFetch('/trocas/consultoras');
-  const { data: resumo }                                   = useFetch('/trocas/resumo');
-  const { data: produtos }                                 = useFetch('/produtos');
-
-  // Form troca
-  const [formTroca, setFormTroca] = useState({
-    consultora_id: '', tipo: 'troca', direcao: 'enviou',
-    observacoes: '', data_combinada: '',
-    itens_saida: [], itens_entrada: [],
-    valor_total: '', desconto: '',
-  });
-
-  // Form consultora
-  const [formConsultora, setFormConsultora] = useState({
-    nome: '', telefone: '', whatsapp: '', email: '', cidade: '', observacoes: '',
-  });
-
-  const setT = k => v => setFormTroca(f => ({ ...f, [k]: v }));
-  const setC = k => e => setFormConsultora(f => ({ ...f, [k]: e.target.value }));
-
-  const addItemSaida = () => setFormTroca(f => ({
-    ...f, itens_saida: [...f.itens_saida, { produto_id: '', quantidade: 1, preco_unitario: 0 }]
-  }));
-
-  const addItemEntrada = () => setFormTroca(f => ({
-    ...f, itens_entrada: [...f.itens_entrada, { produto_id: '', quantidade: 1, preco_unitario: 0 }]
-  }));
-
-  const setItemSaida = (i, k, v) => setFormTroca(f => {
-    const itens = [...f.itens_saida];
-    itens[i] = { ...itens[i], [k]: v };
-    return { ...f, itens_saida: itens };
-  });
-
-  const setItemEntrada = (i, k, v) => setFormTroca(f => {
-    const itens = [...f.itens_entrada];
-    itens[i] = { ...itens[i], [k]: v };
-    return { ...f, itens_entrada: itens };
-  });
-
-  const salvarConsultora = async () => {
-    if (!formConsultora.nome) return onToast('Nome é obrigatório', 'error');
-    setSalvando(true);
-    const res = await api.post('/trocas/consultoras', formConsultora);
-    setSalvando(false);
-    if (res.erro) return onToast(res.erro, 'error');
-    onToast('Consultora cadastrada!');
-    setModalConsultora(false);
-    setFormConsultora({ nome: '', telefone: '', whatsapp: '', email: '', cidade: '', observacoes: '' });
-    refetchConsultoras();
-  };
-
-  const salvarTroca = async () => {
-    if (!formTroca.consultora_id) return onToast('Selecione uma consultora', 'error');
-    if (!formTroca.itens_saida.length && !formTroca.itens_entrada.length)
-      return onToast('Adicione pelo menos um produto', 'error');
-
-    setSalvando(true);
-    const res = await api.post('/trocas', formTroca);
-    setSalvando(false);
-    if (res.erro) return onToast(res.erro, 'error');
-    onToast('Troca registrada!');
-    setModalTroca(false);
-    setFormTroca({ consultora_id: '', tipo: 'troca', direcao: 'enviou', observacoes: '', data_combinada: '', itens_saida: [], itens_entrada: [], valor_total: '', desconto: '' });
-    refetchTrocas();
-  };
-
-  const confirmar = async (id) => {
-    const res = await api.post(`/trocas/${id}/confirmar`, {});
-    if (res.erro) return onToast(res.erro, 'error');
-    onToast('Troca confirmada! Estoque atualizado.');
-    refetchTrocas();
-  };
-
-  const concluir = async (id) => {
-    const res = await api.post(`/trocas/${id}/concluir`, {});
-    if (res.erro) return onToast(res.erro, 'error');
-    onToast('Concluído com sucesso!');
-    refetchTrocas();
-  };
-
-  const cancelar = async (id) => {
-    const res = await api.post(`/trocas/${id}/cancelar`, {});
-    if (res.erro) return onToast(res.erro, 'error');
-    onToast('Troca cancelada.');
-    refetchTrocas();
-  };
-
-  const gerarConvite = async (id, email) => {
-    const res = await api.post(`/trocas/${id}/convidar`, { email_destino: email });
-    if (res.erro) return onToast(res.erro, 'error');
-    setLinkGerado(res);
-    setModalConvite(null);
-  };
-
-  const trocasFiltradas = (trocas || []).filter(t => {
-    if (filtroStatus === 'abertas')    return ['pendente','confirmada'].includes(t.status);
-    if (filtroStatus === 'concluidas') return t.status === 'concluida';
-    if (filtroStatus === 'todas')      return true;
-    return true;
-  });
-
-  const r = resumo || {};
-  const fmtData = d => d ? new Date(d).toLocaleDateString('pt-BR') : '—';
-
-  const tipoLabel = { troca: '⇄ Troca', emprestimo: '⟳ Empréstimo', venda: '$ Venda' };
-  const tipoClass = { troca: 'tipo-troca', emprestimo: 'tipo-emprestimo', venda: '' };
-  const statusLabel = { pendente: 'Pendente', confirmada: 'Confirmada', concluida: 'Concluída', cancelada: 'Cancelada' };
-  const statusClass = { pendente: 'badge-gold', confirmada: 'badge-blue', concluida: 'badge-green', cancelada: 'badge-red' };
-
-  return (
-    <div>
-      {/* Stats */}
-      <div className="trocas-grid">
-        {[
-          { label: 'Em Aberto',      value: r.abertas || 0,           cls: 'rose', icon: '⇄' },
-          { label: 'Empréstimos',    value: r.emprestimos_ativos || 0, cls: 'gold', icon: '⟳' },
-          { label: 'Atrasadas',      value: r.atrasadas || 0,          cls: 'red',  icon: '⚠' },
-          { label: 'Concluídas',     value: r.concluidas || 0,         cls: 'blue', icon: '✓' },
-        ].map((s, i) => (
-          <div key={i} className={`troca-stat ${s.cls}`}>
-            <div style={{ fontSize: 18, opacity: .4, position: 'absolute', top: 12, right: 12 }}>{s.icon}</div>
-            <div className="stat-label">{s.label}</div>
-            <div className="stat-value">{s.value}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Tabs */}
-      <div className="tabs-trocas">
-        {[['trocas','⇄ Trocas'], ['consultoras','◉ Consultoras']].map(([id, label]) => (
-          <button key={id} className={`tab-troca ${aba === id ? 'active' : ''}`} onClick={() => setAba(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* ── ABA TROCAS ── */}
-      {aba === 'trocas' && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {[['abertas','Em Aberto'], ['concluidas','Concluídas'], ['todas','Todas']].map(([id, label]) => (
-                <button key={id} className={`btn ${filtroStatus === id ? 'btn-primary' : 'btn-ghost'}`}
-                  style={{ padding: '6px 14px', fontSize: 12 }} onClick={() => setFiltroStatus(id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button className="btn btn-primary" onClick={() => setModalTroca(true)}>
-              + Nova Troca
-            </button>
-          </div>
-
-          {!trocasFiltradas.length ? (
-            <div className="card">
-              <div className="empty">
-                <div className="empty-icon">⇄</div>
-                <div>Nenhuma troca registrada ainda.</div>
-                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--dim)' }}>
-                  Registre trocas, empréstimos e vendas com outras consultoras.
-                </div>
-              </div>
-            </div>
-          ) : (
-            trocasFiltradas.map(t => (
-              <div key={t.id} className={`troca-card ${t.atrasada ? 'atrasada' : ''}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                      <span className={`troca-tipo ${tipoClass[t.tipo]}`}>{tipoLabel[t.tipo]}</span>
-                      <span className={`badge ${t.direcao === 'enviou' ? 'direcao-enviou' : 'direcao-recebeu'}`}>
-                        {t.direcao === 'enviou' ? '↑ Eu enviei' : '↓ Eu recebi'}
-                      </span>
-                      <span className={`badge ${statusClass[t.status]}`}>{statusLabel[t.status]}</span>
-                      {t.atrasada && <span className="badge badge-red">⚠ Atrasada</span>}
-                    </div>
-                    <div style={{ fontWeight: 600, fontSize: 14, color: 'var(--text)' }}>{t.consultora_nome}</div>
-                    <div style={{ fontSize: 11, color: 'var(--dim)', marginTop: 2 }}>
-                      {fmtData(t.criado_em)}
-                      {t.data_combinada && ` · Prazo: ${fmtData(t.data_combinada)}`}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    {t.valor_total > 0 && (
-                      <div style={{ color: 'var(--green)', fontWeight: 700, fontSize: 15 }}>
-                        R$ {Number(t.valor_total).toFixed(2)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Itens */}
-                {t.itens?.filter(i => i.produto_nome).length > 0 && (
-                  <div style={{ background: 'var(--surface)', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 12 }}>
-                    {t.itens.filter(i => i.produto_nome).map((item, idx) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', color: 'var(--muted)' }}>
-                        <span>
-                          <span style={{ color: item.tipo_item === 'saida' ? 'var(--rose-l)' : '#bb6bd9', marginRight: 6 }}>
-                            {item.tipo_item === 'saida' ? '↑' : '↓'}
-                          </span>
-                          {item.produto_nome}
-                        </span>
-                        <span style={{ color: 'var(--text)' }}>{item.quantidade} un</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {t.observacoes && (
-                  <div style={{ fontSize: 12, color: 'var(--dim)', marginBottom: 10, fontStyle: 'italic' }}>
-                    "{t.observacoes}"
-                  </div>
-                )}
-
-                {/* Ações */}
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {t.status === 'pendente' && (
-                    <>
-                      <button className="btn btn-green" style={{ padding: '5px 12px', fontSize: 11 }} onClick={() => confirmar(t.id)}>
-                        ✓ Confirmar
-                      </button>
-                      <button className="btn btn-ghost" style={{ padding: '5px 12px', fontSize: 11 }}
-                        onClick={() => setModalConvite(t)}>
-                        📨 Convidar Consultora
-                      </button>
-                      <button className="btn btn-danger" style={{ padding: '5px 12px', fontSize: 11 }} onClick={() => cancelar(t.id)}>
-                        Cancelar
-                      </button>
-                    </>
-                  )}
-                  {t.status === 'confirmada' && (
-                    <button className="btn btn-primary" style={{ padding: '5px 12px', fontSize: 11 }} onClick={() => concluir(t.id)}>
-                      {t.tipo === 'emprestimo' ? '⟳ Marcar Devolvido' : '✓ Concluir'}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* ── ABA CONSULTORAS ── */}
-      {aba === 'consultoras' && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 16 }}>
-            <button className="btn btn-primary" onClick={() => setModalConsultora(true)}>
-              + Nova Consultora
-            </button>
-          </div>
-          <div className="card">
-            {!(consultoras?.length) ? (
-              <div className="empty">
-                <div className="empty-icon">👩</div>
-                <div>Nenhuma consultora cadastrada.</div>
-                <div style={{ fontSize: 12, marginTop: 6, color: 'var(--dim)' }}>
-                  Cadastre consultoras da sua rede para registrar trocas.
-                </div>
-              </div>
-            ) : (
-              <table>
-                <thead>
-                  <tr><th>Nome</th><th>WhatsApp</th><th>Cidade</th><th>Trocas Abertas</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {consultoras.map(c => (
-                    <tr key={c.id}>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <div className="avatar" style={{ width: 28, height: 28, fontSize: 11, background: 'linear-gradient(135deg,#bb6bd9,#e8627a)' }}>
-                            {c.nome[0]}
-                          </div>
-                          <span style={{ fontWeight: 500 }}>{c.nome}</span>
-                        </div>
-                      </td>
-                      <td style={{ color: 'var(--muted)' }}>{c.whatsapp || c.telefone || '—'}</td>
-                      <td style={{ color: 'var(--muted)' }}>{c.cidade || '—'}</td>
-                      <td>
-                        {Number(c.trocas_abertas) > 0
-                          ? <span className="badge badge-gold">{c.trocas_abertas} abertas</span>
-                          : <span className="badge badge-green">Nenhuma</span>
-                        }
-                      </td>
-                      <td>
-                        <button className="btn btn-ghost" style={{ padding: '4px 10px', fontSize: 11 }}
-                          onClick={() => { setFormTroca(f => ({ ...f, consultora_id: c.id })); setModalTroca(true); }}>
-                          + Troca
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL NOVA TROCA ── */}
-      {modalTroca && (
-        <div className="overlay" onClick={() => setModalTroca(false)}>
-          <div className="modal" style={{ width: 560 }} onClick={e => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setModalTroca(false)}>×</button>
-            <div className="modal-title">Nova Troca / Empréstimo</div>
-
-            {/* Tipo e direção */}
-            <div className="input-row">
-              <div className="input-group">
-                <label className="input-label">Tipo</label>
-                <select className="input" value={formTroca.tipo} onChange={e => setT('tipo')(e.target.value)}>
-                  <option value="troca">⇄ Troca de Produto</option>
-                  <option value="emprestimo">⟳ Empréstimo</option>
-                  <option value="venda">$ Venda entre Consultoras</option>
-                </select>
-              </div>
-              <div className="input-group">
-                <label className="input-label">Direção</label>
-                <select className="input" value={formTroca.direcao} onChange={e => setT('direcao')(e.target.value)}>
-                  <option value="enviou">↑ Eu enviei / emprestei</option>
-                  <option value="recebeu">↓ Eu recebi / peguei emprestado</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Consultora */}
-            <div className="input-group">
-              <label className="input-label">Consultora</label>
-              <select className="input" value={formTroca.consultora_id} onChange={e => setT('consultora_id')(e.target.value)}>
-                <option value="">Selecione uma consultora...</option>
-                {(consultoras || []).map(c => <option key={c.id} value={c.id}>{c.nome} {c.cidade ? `· ${c.cidade}` : ''}</option>)}
-              </select>
-            </div>
-
-            {/* Itens de saída */}
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <label className="input-label" style={{ margin: 0 }}>
-                  {formTroca.direcao === 'enviou' ? '↑ Produtos que eu enviei' : '↓ Produtos que eu recebi'}
-                </label>
-                <button className="btn btn-ghost" style={{ padding: '3px 10px', fontSize: 11 }} onClick={addItemSaida}>+ Add</button>
-              </div>
-              {formTroca.itens_saida.map((item, i) => (
-                <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 6, alignItems: 'center' }}>
-                  <select className="input" style={{ flex: 2 }} value={item.produto_id}
-                    onChange={e => setItemSaida(i, 'produto_id', e.target.value)}>
-                    <option value="">Produto...</option>
-                    {(produtos || []).map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
-                  </select>
-                  <input className="input" style={{ width: 70 }} type="number" value={item.quantidade} min="1"
-                    onChange={e => setItemSaida(i, 'quantidade', parseInt(e.target.value) || 1)} placeholder="Qtd" />
-                  {formTroca.tipo === 'venda' && (
-                    <input className="input" style={{ width: 90 }} type="number" value={item.preco_unitario}
-                      onChange={e => setItemSaida(i, 'preco_unitario', parseFloat(e.target.value) || 0)} placeholder="R$" />
-                  )}
-                  <button onClick={() => setFormTroca(f => ({ ...f, itens_saida: f.itens_saida.filter((_, idx) => idx !== i) }))}
-                    style={{ background: 'none', border: 'none', color: 'var(--dim)', cursor: 'pointer', fontSize: 20 }}>×</button>
-                </div>
-              ))}
-            </div>
-
-            {/* Itens de entrada (só para troca) */}
-            {formTroca.tipo === 'troca' && (
-              <div style={{ marginBottom: 14 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <label className="input-label" style={{ margin: 0 }}>
-                    {formTroca.direcao === 'enviou' ? '↓ Produtos que recebi em troca' : '↑ Produtos que enviei em troca'}
-                  </label>
-                  <button className="btn btn-ghost" style={{ padding: '3px 10px', fontSize: 11 }} onClick={addItemEntrada}>+ Add</button>
-                </div>
-                {formTroca.itens_entrada.map((item, i) => (
-                  <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 6, alignItems: 'center' }}>
-                    <select className="input" style={{ flex: 2 }} value={item.produto_id}
-                      onChange={e => setItemEntrada(i, 'produto_id', e.target.value)}>
-                      <option value="">Produto...</option>
-                      {(produtos || []).map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
-                    </select>
-                    <input className="input" style={{ width: 70 }} type="number" value={item.quantidade} min="1"
-                      onChange={e => setItemEntrada(i, 'quantidade', parseInt(e.target.value) || 1)} placeholder="Qtd" />
-                    <button onClick={() => setFormTroca(f => ({ ...f, itens_entrada: f.itens_entrada.filter((_, idx) => idx !== i) }))}
-                      style={{ background: 'none', border: 'none', color: 'var(--dim)', cursor: 'pointer', fontSize: 20 }}>×</button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Venda */}
-            {formTroca.tipo === 'venda' && (
-              <div className="input-row">
-                <div className="input-group">
-                  <label className="input-label">Valor Total (R$)</label>
-                  <input className="input" type="number" value={formTroca.valor_total}
-                    onChange={e => setT('valor_total')(e.target.value)} placeholder="0,00" />
-                </div>
-                <div className="input-group">
-                  <label className="input-label">Desconto (%)</label>
-                  <input className="input" type="number" value={formTroca.desconto}
-                    onChange={e => setT('desconto')(e.target.value)} placeholder="0" />
-                </div>
-              </div>
-            )}
-
-            {/* Prazo e obs */}
-            {formTroca.tipo === 'emprestimo' && (
-              <div className="input-group">
-                <label className="input-label">Data de Devolução</label>
-                <input className="input" type="date" value={formTroca.data_combinada}
-                  onChange={e => setT('data_combinada')(e.target.value)} />
-              </div>
-            )}
-            <div className="input-group">
-              <label className="input-label">Observações</label>
-              <input className="input" value={formTroca.observacoes}
-                onChange={e => setT('observacoes')(e.target.value)}
-                placeholder="Detalhes da troca..." />
-            </div>
-
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={() => setModalTroca(false)}>Cancelar</button>
-              <button className="btn btn-primary" onClick={salvarTroca} disabled={salvando}>
-                {salvando ? 'Salvando...' : '✓ Registrar'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL NOVA CONSULTORA ── */}
-      {modalConsultora && (
-        <div className="overlay" onClick={() => setModalConsultora(false)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setModalConsultora(false)}>×</button>
-            <div className="modal-title">Cadastrar Consultora</div>
-            <div className="input-group"><label className="input-label">Nome *</label>
-              <input className="input" value={formConsultora.nome} onChange={setC('nome')} placeholder="Nome da consultora" /></div>
-            <div className="input-row">
-              <div className="input-group"><label className="input-label">Telefone</label>
-                <input className="input" value={formConsultora.telefone} onChange={setC('telefone')} placeholder="(11) 9999-9999" /></div>
-              <div className="input-group"><label className="input-label">WhatsApp</label>
-                <input className="input" value={formConsultora.whatsapp} onChange={setC('whatsapp')} placeholder="(11) 9999-9999" /></div>
-            </div>
-            <div className="input-row">
-              <div className="input-group"><label className="input-label">E-mail</label>
-                <input className="input" type="email" value={formConsultora.email} onChange={setC('email')} placeholder="email@exemplo.com" /></div>
-              <div className="input-group"><label className="input-label">Cidade</label>
-                <input className="input" value={formConsultora.cidade} onChange={setC('cidade')} placeholder="Ex: Joinville - SC" /></div>
-            </div>
-            <div className="input-group"><label className="input-label">Observações</label>
-              <input className="input" value={formConsultora.observacoes} onChange={setC('observacoes')} placeholder="Informações adicionais..." /></div>
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={() => setModalConsultora(false)}>Cancelar</button>
-              <button className="btn btn-primary" onClick={salvarConsultora} disabled={salvando}>
-                {salvando ? 'Salvando...' : 'Cadastrar'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── MODAL CONVIDAR CONSULTORA ── */}
-      {modalConvite && (
-        <div className="overlay" onClick={() => setModalConvite(null)}>
-          <div className="modal" style={{ width: 440 }} onClick={e => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setModalConvite(null)}>×</button>
-            <div className="modal-title">📨 Convidar para Confirmar</div>
-            <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 18, lineHeight: 1.6 }}>
-              Envie um link para a consultora confirmar a troca pelo sistema. Ela poderá aceitar ou recusar sem precisar ter conta.
-            </p>
-            <div className="input-group">
-              <label className="input-label">E-mail da Consultora</label>
-              <input className="input" id="email-convite" type="email" placeholder="email@consultora.com" />
-            </div>
-            <div className="modal-actions">
-              <button className="btn btn-ghost" onClick={() => setModalConvite(null)}>Cancelar</button>
-              <button className="btn btn-primary" onClick={() => {
-                const email = document.getElementById('email-convite').value;
-                if (!email) return onToast('Digite o email', 'error');
-                gerarConvite(modalConvite.id, email);
-              }}>
-                Gerar Link
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── LINK GERADO ── */}
-      {linkGerado && (
-        <div className="overlay" onClick={() => setLinkGerado(null)}>
-          <div className="modal" style={{ width: 480 }} onClick={e => e.stopPropagation()}>
-            <button className="modal-close" onClick={() => setLinkGerado(null)}>×</button>
-            <div className="modal-title">✅ Link Gerado!</div>
-            <p style={{ color: 'var(--muted)', fontSize: 13, marginBottom: 14 }}>
-              Copie o link abaixo e envie para a consultora pelo WhatsApp ou e-mail. O link expira em 48 horas.
-            </p>
-            <div className="link-box">
-              <div className="link-url">{linkGerado.link}</div>
-              <button className="btn btn-primary" style={{ width: '100%' }}
-                onClick={() => { navigator.clipboard.writeText(linkGerado.link); onToast('Link copiado!'); }}>
-                📋 Copiar Link
-              </button>
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--dim)', marginTop: 10, textAlign: 'center' }}>
-              Válido até: {new Date(linkGerado.expira_em).toLocaleString('pt-BR')}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-// ============================================================
 // RELATÓRIOS
 // ============================================================
 function Relatorios() {
@@ -1564,11 +876,9 @@ const nav = [
   { id: "estoque", icon: "◫", label: "Estoque" },
   { id: "vendas", icon: "◎", label: "Nova Venda" },
   { id: "clientes", icon: "◉", label: "Clientes" },
-  { id: "trocas", icon: "⇄", label: "Trocas" },
   { id: "relatorios", icon: "◧", label: "Relatórios" },
 ];
-
-const titles = { dashboard: "Dashboard", estoque: "Estoque", vendas: "Nova Venda", clientes: "Clientes", trocas: "Trocas entre Consultoras", relatorios: "Relatórios" };
+const titles = { dashboard: "Dashboard", estoque: "Estoque", vendas: "Nova Venda", clientes: "Clientes", relatorios: "Relatórios" };
 
 export default function App() {
   const [usuario, setUsuario] = useState(() => { try { return JSON.parse(localStorage.getItem("usuario")); } catch { return null; } });
@@ -1579,12 +889,11 @@ export default function App() {
 
   if (!usuario) return <Login onLogin={setUsuario} />;
 
-const pages = {
+  const pages = {
     dashboard: <Dashboard />,
     estoque: <Estoque onToast={show} />,
     vendas: <NovaVenda onToast={show} />,
     clientes: <Clientes onToast={show} />,
-    trocas: <Trocas onToast={show} />,
     relatorios: <Relatorios />,
   };
 
