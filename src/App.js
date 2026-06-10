@@ -186,6 +186,314 @@ function Badge({ status, estoque, minimo }) {
 }
 
 // ============================================================
+// GLAMOUR MANAGER — Importação de Nota Fiscal (NF-e) Mary Kay
+// Arquivo: backend/routes/importar_nfe.js
+// Versão 2.0 — usa pdf-parse (sem dependência do pdftotext)
+// ============================================================
+
+const express  = require('express');
+const router   = express.Router();
+const multer   = require('multer');
+const XLSX     = require('xlsx');
+const { Pool } = require('pg');
+const jwt      = require('jsonwebtoken');
+const pdfParse = require('pdf-parse');
+
+const db = new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false } });
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+const autenticar = (req, res, next) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ erro: 'Token necessário' });
+  try { req.usuario = jwt.verify(token, process.env.JWT_SECRET); next(); }
+  catch { res.status(401).json({ erro: 'Token inválido' }); }
+};
+
+// ============================================================
+// PARSER DA NF-e MARY KAY
+// ============================================================
+function parsearNFe(texto) {
+  const linhas = texto.split('\n');
+  const produtos = [];
+  const meta = {};
+
+  const matchNF = texto.match(/N[°º]\s*(\d{5,})/);
+  if (matchNF) meta.numero_nf = matchNF[1];
+
+  const matchData = texto.match(/(\d{2}\/\d{2}\/\d{4})/);
+  if (matchData) meta.data_emissao = matchData[1];
+
+  if (texto.includes('MARY KAY')) meta.fornecedor = 'Mary Kay do Brasil Ltda';
+
+  // Regex para linha de produto NF-e Mary Kay
+  const regexProduto = /(\d{8})\s+(.+?)\s+\d{8}\s+\d{3}\s+\d{4}\s+UN\s+([\d,]+)\s+([\d.]+,\d{2,4})/;
+
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i].trim();
+    const match = linha.match(regexProduto);
+
+    if (match) {
+      const codigo    = match[1];
+      let descricao   = match[2].trim();
+      const qtde      = parseFloat(match[3].replace(',', '.'));
+      const preco_str = match[4].replace(/\./g, '').replace(',', '.');
+      const preco_custo = parseFloat(preco_str);
+
+      // Verificar próxima linha para descrição continuada
+      if (i + 1 < linhas.length) {
+        const proxLinha = linhas[i + 1].trim();
+        if (proxLinha && !/^\d{8}/.test(proxLinha) &&
+            /^[A-Z/\s\d().-]+$/.test(proxLinha) &&
+            proxLinha.length < 50 &&
+            !proxLinha.includes('COD.PROD') &&
+            !proxLinha.includes('DESCRIÇÃO')) {
+          descricao += ' ' + proxLinha;
+        }
+      }
+
+      const ehAmostra = linha.includes('010 6910') ||
+                        descricao.includes('AMOSTRA') ||
+                        descricao.includes('THE LOOK');
+
+      produtos.push({
+        codigo_marykay: codigo,
+        nome:           formatarNome(descricao),
+        nome_original:  descricao,
+        categoria:      categorizar(descricao),
+        marca:          'Mary Kay',
+        preco_custo:    isNaN(preco_custo) ? 0 : preco_custo,
+        quantidade:     isNaN(qtde) ? 0 : Math.round(qtde),
+        eh_amostra:     ehAmostra,
+        preco_venda_sugerido: calcularPrecoVenda(preco_custo),
+      });
+    }
+  }
+
+  return { meta, produtos };
+}
+
+function categorizar(descricao) {
+  const d = descricao.toUpperCase();
+  if (d.includes('BATOM') || d.includes('SOMBRA') || d.includes('BASE') ||
+      d.includes('BLUSH') || d.includes('MASCARA') || d.includes('CORRETIVO') ||
+      d.includes('PRIMER') || d.includes('GLOSS') || d.includes('DELINEADOR'))
+    return 'Maquiagem';
+  if (d.includes('HIDRATANTE') || d.includes('SERUM') || d.includes('SÉRUM') ||
+      d.includes('TONICO') || d.includes('TÔNICO') || d.includes('PROTETOR') ||
+      d.includes('ESFOLIANTE') || d.includes('LOCAO') || d.includes('LOÇÃO') ||
+      d.includes('GEL DE LIMPEZA') || d.includes('TIMEWISE') || d.includes('CLEAR PROOF'))
+    return 'Skin Care';
+  if (d.includes('PERFUM') || d.includes('DEO') || d.includes('COLONIA') ||
+      d.includes('BODY SPLASH') || d.includes('GARDEN SCENT') || d.includes('HERO'))
+    return 'Perfumaria';
+  if (d.includes('SHAMPOO') || d.includes('CONDICIONADOR') || d.includes('CAPILAR'))
+    return 'Cabelo';
+  if (d.includes('CORPORAL') || d.includes('CORPO') || d.includes('LAVANDA') ||
+      d.includes('APPLE') || d.includes('BERRY') || d.includes('VANILLA'))
+    return 'Corpo';
+  if (d.includes('ESPONJA') || d.includes('PINCEL') || d.includes('BOLSA') ||
+      d.includes('ESPELHO') || d.includes('KIT') || d.includes('PACK'))
+    return 'Acessórios';
+  return 'Outros';
+}
+
+function formatarNome(nome) {
+  nome = nome.replace(/\(K:\s*\d+\)/gi, '').trim();
+  return nome.split(' ').map(p =>
+    p.length > 2 ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()
+  ).join(' ').trim();
+}
+
+function calcularPrecoVenda(custo) {
+  if (!custo || custo <= 0) return 0;
+  const sugerido = custo * 2.2;
+  return Math.ceil(sugerido / 10) * 10 - 0.10;
+}
+
+// ============================================================
+// POST /importar/nfe
+// ============================================================
+router.post('/nfe', autenticar, upload.single('arquivo'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ erro: 'Nenhum arquivo enviado' });
+
+  const isPDF = req.file.mimetype === 'application/pdf' || req.file.originalname.endsWith('.pdf');
+  if (!isPDF) return res.status(400).json({ erro: 'Apenas arquivos PDF são aceitos' });
+
+  const { empresa_id } = req.usuario;
+  const { confirmar = false, estoque_minimo = 3 } = req.body;
+
+  try {
+    // Usar pdf-parse para extrair texto
+    const pdfData = await pdfParse(req.file.buffer);
+    const texto = pdfData.text;
+
+    if (!texto || texto.trim().length < 100) {
+      return res.status(400).json({ erro: 'Não foi possível ler o PDF. Verifique se é uma NF-e válida.' });
+    }
+
+    const { meta, produtos } = parsearNFe(texto);
+
+    if (!produtos.length) {
+      return res.status(400).json({ erro: 'Nenhum produto encontrado. Verifique se é uma NF-e da Mary Kay.' });
+    }
+
+    // Preview sem confirmar
+    if (!confirmar || confirmar === 'false') {
+      return res.json({ preview: true, meta, produtos, total: produtos.length });
+    }
+
+    // ── CONFIRMAR IMPORTAÇÃO ──
+    const resultado = { importados: 0, atualizados: 0, ignorados: 0, amostras: 0, erros: [] };
+
+    const categoriasCache = {};
+    const getCategoria = async (nome) => {
+      if (categoriasCache[nome]) return categoriasCache[nome];
+      const { rows: ex } = await db.query(
+        'SELECT id FROM categorias WHERE empresa_id=$1 AND LOWER(nome)=LOWER($2)', [empresa_id, nome]
+      );
+      if (ex[0]) { categoriasCache[nome] = ex[0].id; return ex[0].id; }
+      const { rows: nova } = await db.query(
+        'INSERT INTO categorias (empresa_id, nome) VALUES ($1,$2) RETURNING id', [empresa_id, nome]
+      );
+      categoriasCache[nome] = nova[0].id;
+      return nova[0].id;
+    };
+
+    for (const prod of produtos) {
+      if (prod.eh_amostra) { resultado.amostras++; continue; }
+
+      try {
+        const categoria_id = await getCategoria(prod.categoria);
+
+        const { rows: existente } = await db.query(
+          'SELECT id, estoque_atual FROM produtos WHERE empresa_id=$1 AND codigo_barras=$2',
+          [empresa_id, prod.codigo_marykay]
+        );
+
+        if (existente[0]) {
+          const novoEstoque = existente[0].estoque_atual + prod.quantidade;
+          await db.query(
+            `UPDATE produtos SET estoque_atual=$1, preco_custo=$2, atualizado_em=NOW() WHERE id=$3`,
+            [novoEstoque, prod.preco_custo, existente[0].id]
+          );
+          await db.query(
+            `INSERT INTO movimentacoes_estoque
+              (empresa_id, produto_id, tipo, quantidade, estoque_antes, estoque_depois, motivo)
+             VALUES ($1,$2,'entrada',$3,$4,$5,$6)`,
+            [empresa_id, existente[0].id, prod.quantidade,
+             existente[0].estoque_atual, novoEstoque,
+             `NF-e ${meta.numero_nf || ''} - Mary Kay`]
+          );
+          resultado.atualizados++;
+        } else {
+          const preco_venda = prod.preco_venda_sugerido > 0 ? prod.preco_venda_sugerido : prod.preco_custo * 2;
+          await db.query(
+            `INSERT INTO produtos
+              (empresa_id, categoria_id, nome, marca, codigo_barras,
+               preco_custo, preco_venda, estoque_atual, estoque_minimo)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+            [empresa_id, categoria_id, prod.nome, 'Mary Kay',
+             prod.codigo_marykay, prod.preco_custo, preco_venda,
+             prod.quantidade, estoque_minimo]
+          );
+          resultado.importados++;
+        }
+      } catch (e) {
+        resultado.erros.push(`"${prod.nome}": ${e.message}`);
+      }
+    }
+
+    res.json({
+      ...resultado,
+      meta,
+      total_produtos: produtos.length,
+      mensagem: `✅ NF-e importada! ${resultado.importados} produto(s) novo(s), ${resultado.atualizados} estoque(s) atualizado(s).`,
+    });
+
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ erro: 'Erro ao processar NF-e: ' + e.message });
+  }
+});
+
+// ============================================================
+// POST /importar/planilha
+// ============================================================
+router.post('/planilha', autenticar, upload.single('arquivo'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ erro: 'Nenhum arquivo enviado' });
+
+  const { empresa_id } = req.usuario;
+  const resultado = { total: 0, importados: 0, ignorados: 0, erros: [] };
+
+  try {
+    const wb   = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const aba  = wb.SheetNames.find(n => n.toLowerCase().includes('produto')) || wb.SheetNames[0];
+    const ws   = wb.Sheets[aba];
+    const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+
+    const dados = rows.filter(row => {
+      const nome = Object.values(row)[0]?.toString().toLowerCase();
+      return nome && !nome.includes('nome do produto') && !nome.includes('produto');
+    });
+
+    resultado.total = dados.length;
+
+    const categoriasCache = {};
+    const getCategoriaId = async (nomeCategoria) => {
+      const nome = nomeCategoria || 'Outros';
+      if (categoriasCache[nome]) return categoriasCache[nome];
+      const { rows: ex } = await db.query(
+        'SELECT id FROM categorias WHERE empresa_id=$1 AND LOWER(nome)=LOWER($2)', [empresa_id, nome]
+      );
+      if (ex[0]) { categoriasCache[nome] = ex[0].id; return ex[0].id; }
+      const { rows: nova } = await db.query(
+        'INSERT INTO categorias (empresa_id, nome) VALUES ($1,$2) RETURNING id', [empresa_id, nome]
+      );
+      categoriasCache[nome] = nova[0].id;
+      return nova[0].id;
+    };
+
+    for (let i = 0; i < dados.length; i++) {
+      const row   = dados[i];
+      const vals  = Object.values(row);
+      const nome  = (row['Nome do Produto *'] || row['Nome do Produto'] || row['Nome'] || vals[0] || '').toString().trim();
+      const cat   = (row['Categoria *'] || row['Categoria'] || vals[1] || 'Outros').toString().trim();
+      const marca = (row['Marca'] || vals[2] || 'Mary Kay').toString().trim();
+      const custo = parseFloat((row['Preço de Custo (R$)*'] || vals[4] || '0').toString().replace(/[R$\s.]/g, '').replace(',', '.')) || 0;
+      const venda = parseFloat((row['Preço de Venda (R$)*'] || vals[5] || '0').toString().replace(/[R$\s.]/g, '').replace(',', '.')) || 0;
+      const estAtual = parseInt(row['Estoque Inicial *'] || vals[7] || 0) || 0;
+      const estMin   = parseInt(row['Estoque Mínimo']    || vals[8] || 3) || 3;
+
+      if (!nome) { resultado.ignorados++; continue; }
+      if (venda <= 0) { resultado.erros.push(`"${nome}" sem preço de venda`); resultado.ignorados++; continue; }
+
+      const { rows: ex } = await db.query(
+        'SELECT id FROM produtos WHERE empresa_id=$1 AND LOWER(nome)=LOWER($2)', [empresa_id, nome]
+      );
+      if (ex[0]) { resultado.ignorados++; continue; }
+
+      const categoria_id = await getCategoriaId(cat);
+      await db.query(
+        `INSERT INTO produtos (empresa_id, categoria_id, nome, marca, preco_custo, preco_venda, estoque_atual, estoque_minimo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [empresa_id, categoria_id, nome, marca, custo, venda, estAtual, estMin]
+      );
+      resultado.importados++;
+    }
+
+    res.json({ ...resultado, mensagem: `✅ ${resultado.importados} produto(s) importado(s).` });
+  } catch (e) {
+    res.status(500).json({ erro: 'Erro ao processar arquivo: ' + e.message });
+  }
+});
+
+module.exports = router;
+
+// ============================================================
 // IMPORTAR PLANILHA
 // ============================================================
 function ImportarPlanilha({ onToast, onClose, onSuccess }) {
